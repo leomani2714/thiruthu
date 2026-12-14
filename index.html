@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thiruthu: grammar check and rephrase</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Madurai:wght@400;600&family=Noto+Serif+Tamil:wght@700&display=swap">
+<style>
+:root{--bg:#eef3f8;--paper:#fff;--ink:#14263d;--soft:#53657d;--line:#c5d3e3;--red:#c62f3b;--green:#176b45}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1a29;--paper:#172638;--ink:#e8eff8;--soft:#9fb1c8;--line:#304661;--red:#ff8088;--green:#73d3a4}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Hind Madurai",system-ui,sans-serif}
+main{max-width:740px;margin:auto;padding:28px 18px 60px}
+h1{font:700 2.6rem/1.3 "Noto Serif Tamil",serif;margin:0}
+p.sub{color:var(--soft);margin:0 0 20px}
+textarea,.sheet{width:100%;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-left:3px solid var(--red);border-radius:6px;padding:14px 16px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+textarea{min-height:180px;resize:vertical}
+.bar{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+button,select{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:8px 14px;cursor:pointer}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+del{color:var(--red)} ins{color:var(--green);text-decoration:underline wavy;text-underline-offset:4px}
+#msg{color:var(--soft);min-height:1.6em}
+</style>
+</head>
+<body>
+<main>
+  <h1>திருத்து · Thiruthu</h1>
+  <p class="sub">Check grammar and rephrase in English, Tamil or Tanglish.</p>
+  <textarea id="text" maxlength="8000" aria-label="Your text" placeholder="Type or paste your text, e.g. He don't knows where is the station."></textarea>
+  <div class="bar">
+    <button class="main" id="check">Check grammar</button>
+    <select id="style" aria-label="Rephrase style">
+      <option value="natural">Natural</option><option value="formal">Formal</option><option value="casual">Casual</option><option value="short">Shorter</option><option value="simple">Simple</option>
+    </select>
+    <button id="rephrase">Rephrase</button>
+  </div>
+  <div id="msg" role="status"></div>
+  <section id="res" hidden>
+    <div class="sheet" id="out"></div>
+    <ul id="notes"></ul>
+    <div class="bar"><button id="copy">Copy result</button><button id="use">Use as my text</button></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let result = "";
+
+// Word-level diff: removed words are struck out, added words underlined.
+function mark(before, after) {
+  const a = before.split(/(\s+)/), b = after.split(/(\s+)/);
+  const out = $("out");
+  out.textContent = "";
+  if (a.length * b.length > 4e6) { out.textContent = after; return; }
+  const t = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+  const add = (tag, s) => {
+    const el = tag ? document.createElement(tag) : document.createTextNode("");
+    el.textContent = s;
+    out.append(el);
+  };
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { add("", a[i]); i++; j++; }
+    else if (i < a.length && (j === b.length || t[i + 1][j] >= t[i][j + 1])) add("del", a[i++]);
+    else add("ins", b[j++]);
+  }
+}
+
+async function run(mode) {
+  const text = $("text").value.trim();
+  if (!text) { $("msg").textContent = "Enter some text first."; $("text").focus(); return; }
+  if (location.protocol === "file:") { $("msg").textContent = "Start server.js, then open http://localhost:3000"; return; }
+  $("check").disabled = $("rephrase").disabled = true;
+  $("res").hidden = true;
+  $("msg").textContent = mode === "check" ? "Checking…" : "Rephrasing…";
+  try {
+    const r = await fetch("/api/edit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, mode, style: $("style").value }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    result = d.result;
+    if (mode === "check") mark(text, result); else $("out").textContent = result;
+    $("notes").replaceChildren(...(d.notes || []).map(n => Object.assign(document.createElement("li"), { textContent: n })));
+    $("msg").textContent = mode !== "check" ? "Rephrased." : result === text ? "No mistakes found." : "Corrections are marked below.";
+    $("res").hidden = false;
+  } catch (e) {
+    $("msg").textContent = "That didn’t work: " + e.message;
+  }
+  $("check").disabled = $("rephrase").disabled = false;
+}
+$("check").onclick = () => run("check");
+$("rephrase").onclick = () => run("rephrase");
+$("use").onclick = () => { $("text").value = result; $("text").focus(); };
+$("copy").onclick = () => navigator.clipboard.writeText(result).then(() => $("msg").textContent = "Copied.", () => $("msg").textContent = "Select the text and copy it.");
+</script>
+</body>
+</html>
